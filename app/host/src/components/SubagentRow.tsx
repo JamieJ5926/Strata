@@ -228,7 +228,7 @@ export function SubagentRow({ agent: a, now = Date.now(), sessionId, record, onR
     </div>
     <div className="subagent-row__metrics"><span>{tr(compactTokens(a.tokens))}{tr(' tok')}</span><span>{tr(elapsed(duration))}</span></div>
     {panel ? <>{threadHistory}{logEntries}<div className="subagent-work__composer">{replyForm}</div></> : !onOpenWork && <Dialog open={log} title={tr('{0} · log', [a.name])} wide onClose={() => setLog(false)} actions={<>{sessionId && canStop && <Btn size="sm" variant="danger" disabled={stopping} onClick={() => void stop()}>{tr(stopping ? 'Stopping…' : 'Stop helper')}</Btn>}<Btn onClick={() => setLog(false)}>{tr('Done')}</Btn></>}>
-      <p>{a.description}</p>
+      <p>{tr(a.description)}</p>
       <p className="small muted">{tr('Status: ')}{tr(state.label)} · {tr(elapsed(duration))} · {tr(compactTokens(a.tokens))}{tr(' tokens')}</p>
       {threadHistory}
       {logEntries}
