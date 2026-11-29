@@ -34,6 +34,21 @@ import uuid
 from serve.frontend import Event, _late_system_to_user, _name_tool_results, _parts_of, cut_arguments, declared_parameters, effort_kwargs
 
 ENCRYPTED_PREFIX = "strata.r1:"                   # our own reasoning replay strings; others' are ignored
+# #6459: Codex's remote compaction (v2). A request with a `compaction_trigger` item asks for the summary with Codex's own
+# prompt (codex-rs/prompts/templates/compact/prompt.md) and answers with a `compaction` output item whose
+# `encrypted_content` carries the summary under our prefix. Codex sends that item back as input on its next turn, where
+# it becomes a user message: Codex's bridge text (compact/summary_prefix.md) and the summary. Another server's item is skipped.
+COMPACTION_PREFIX = "strata.c1:"
+COMPACTION_PROMPT = (
+    "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the "
+    "task.\n\nInclude:\n- Current progress and key decisions made\n- Important context, constraints, or user preferences\n"
+    "- What remains to be done (clear next steps)\n- Any critical data, examples, or references needed to continue\n\n"
+    "Be concise, structured, and focused on helping the next LLM seamlessly continue the work.")
+COMPACTION_SUMMARY_PREFIX = (
+    "Another language model started to solve this problem and produced a summary of its thinking process. You also have "
+    "access to the state of the tools that were used by that language model. Use this to build on the work that has "
+    "already been done and avoid duplicating work. Here is the summary produced by the other language model, use the "
+    "information in this summary to assist with your own analysis:")
 HOSTED_TOOLS = ("web_search", "web_search_preview", "file_search", "computer_use_preview", "computer_use",
                 "code_interpreter", "image_generation", "local_shell", "mcp", "tool_search")
 CLIENT_TOOL_SEARCH = "tool_search"                # the template name of a client-side tool_search (it has none)
@@ -140,6 +155,23 @@ def _tool_output(item, param):
 #: An encrypted payload of another server (OpenAI's are Fernet tokens: "gAAAAA" + url-safe base64) cannot be read here.
 _FOREIGN_CIPHERTEXT = re.compile(r"gAAAAA[A-Za-z0-9_\-]{60,}={0,2}")
 _UNREADABLE_PAYLOAD = "[this part was encrypted by another server and cannot be read here]"
+
+
+def is_compaction_request(req: dict) -> bool:
+    items = req.get("input")
+    return isinstance(items, list) and any(isinstance(i, dict) and i.get("type") == "compaction_trigger" for i in items)
+
+
+def _compaction_summary(item) -> str:
+    """One `compaction` input item -> its summary. Another server's opaque item, or one that does not open, is "" (skipped)."""
+    enc = item.get("encrypted_content")
+    if not isinstance(enc, str) or not enc.startswith(COMPACTION_PREFIX):
+        return ""
+    try:
+        summary = json.loads(base64.b64decode(enc[len(COMPACTION_PREFIX):], validate=True).decode("utf-8"))["summary"]
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        return ""
+    return summary if isinstance(summary, str) else ""
 
 
 def _agent_payload(enc) -> str:
@@ -293,18 +325,23 @@ def input_messages(req: dict) -> list[dict]:
         elif kind == "additional_tools":
             continue                                 # #782 (Codex): tools the client adds as an input item; see request_tools
         elif kind == "compaction_trigger":
-            # #6459 (Codex): remote compaction trigger input item; accept cleanly instead of HTTP 400 so long sessions
-            # can compact without aborting. Preserve any explicit prompt/content if supplied, otherwise ignore the marker.
+            # #6459 (Codex): remote compaction trigger input item. An explicit prompt/content is used as sent; a bare
+            # marker asks the model for the summary with Codex's own compaction prompt.
+            open_turn = None
+            thinking.clear()
             if item.get("content") not in (None, "", []):
-                open_turn = None
-                thinking.clear()
                 messages.append({"role": "user", "content": _content(item.get("content"), param + ".content")})
             else:
                 text = item.get("prompt") or item.get("text")
-                if isinstance(text, str) and text.strip():
-                    open_turn = None
-                    thinking.clear()
-                    messages.append({"role": "user", "content": text})
+                messages.append({"role": "user", "content": text if isinstance(text, str) and text.strip()
+                                 else COMPACTION_PROMPT})
+            continue
+        elif kind == "compaction":
+            summary = _compaction_summary(item)      # #6459: an earlier compaction's summary, sent back as input
+            if summary:
+                open_turn = None
+                thinking.clear()
+                messages.append({"role": "user", "content": COMPACTION_SUMMARY_PREFIX + "\n" + summary})
             continue
         elif kind == "item_reference":
             raise ResponsesError("item references need stored responses, and this server keeps none: send the items "
@@ -662,6 +699,7 @@ class Assembler:
     def __init__(self, req: dict, model: str, prompt_tokens: int, names: dict, encrypted: bool,
                  json_mode: bool = False):
         self.names, self.encrypted, self.json_mode = names, encrypted, json_mode
+        self.compaction = is_compaction_request(req)   # #6459: a compaction request is answered with a `compaction` item
         self.prompt_tokens = prompt_tokens
         self.seq = 0
         self.item = None                             # the open output item
@@ -854,6 +892,14 @@ class Assembler:
                 out += self._release(text, "incomplete")   # cut short: the check takes only finish stop, so ended as plain text is
             else:
                 out += self._release(validate(text, done.get("finish")))
+        if self.compaction:                          # #6459: the summary, as the `compaction` item Codex reads
+            summary = "".join(p.get("text", "") for it in self.response["output"] if it.get("type") == "message"
+                              for p in it.get("content", [])).strip()
+            if summary:
+                out += self._open({"id": new_id("cmp"), "type": "compaction", "status": "in_progress",
+                                   "encrypted_content": COMPACTION_PREFIX + base64.b64encode(json.dumps(
+                                       {"summary": summary}, ensure_ascii=False).encode("utf-8")).decode("ascii")})
+                out += self.close("completed")
         n = done.get("completion_tokens", 0)
         prompt = done.get("prompt_tokens", self.prompt_tokens)
         self.response["usage"] = {
