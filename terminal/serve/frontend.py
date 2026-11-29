@@ -1867,6 +1867,7 @@ class OutputParser:
         self.notes: list[str] = []   # #4427: what was repaired in the arguments of the calls (a damaged JSON array or object)
         self.after_think = False     # #4077: the reasoning ended at a bare `</think>` (a second one in the answer is a stray)
         self.stray_think = 0         # ... and the strays of that kind dropped from the answer
+        self.think_fenced = False    # #4704: the reasoning ended with a code fence open (its own, not the answer's)
         self.refused = 0             # declared calls kept as reasoning text (quoted, or the turn was cut)
         self.fence, self.line, self.ticks = "", "", 0
         self._prev_blank = self._indented = False   # #4703: the line before was blank / this is inside an indented (4-space) code block
@@ -2160,7 +2161,8 @@ class OutputParser:
     def _stray_think_at(self) -> int:
         """#4077: where self.buf has a `</think>` at the start of a line, in the answer of a turn whose reasoning
         already ended at one; -1 for none.  A fence or backtick is no reason to keep it: the reasoning may have left
-        one open, and the answer's own tracking of code is wrong from there on."""
+        one open, and the answer's own tracking of code is wrong from there on.  #4704: the caller keeps the tag when
+        the answer itself opened the fence it sits in."""
         k = self.buf.find(THINK_END)
         while k >= 0:
             before = self.buf[:k]
@@ -2675,6 +2677,7 @@ class OutputParser:
                     out.append(Event("reasoning", self._track(self.buf[:i])))
                 self.buf = self.buf[i + len(THINK_END):]
                 self.state, self.lead, self.after_think = "content", True, True
+                self.think_fenced = bool(self.fence)
                 self._reset_track()                               # the answer's own text starts here
             elif self.state == "content":
                 if self.lead:                                   # newlines right after </think> or a call
@@ -2692,7 +2695,13 @@ class OutputParser:
                     # not taken for a quote by the code fence or backtick the reasoning left open.
                     if stray:
                         out.append(Event("content", self._track(self.buf[:stray])))
-                    self.buf = self.buf[stray + len(THINK_END):]
+                    self.buf = self.buf[stray:]
+                    if self.fence and not self.think_fenced:
+                        # #4704: the answer opened this fence itself, so the tag is text of its code and the fence goes on
+                        out.append(Event("content", self._track(THINK_END)))
+                        self.buf = self.buf[len(THINK_END):]
+                        continue
+                    self.buf = self.buf[len(THINK_END):]
                     self._reset_track()
                     self.lead = True
                     self.stray_think += 1
