@@ -9673,11 +9673,13 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
             pw_cap = _configured_pool_workers(cfg)
             if pw_cap is not None and not vcfg.get("threads"):              # #6497: inherit explicit CPU thread cap
                 vcfg["threads"] = pw_cap
-            if vcfg.get("elastic") is True and layer_split_of(cfg):
-                # the engine turns --vram-elastic off on a layer split (a cache per GPU): the encoder still starts
-                # with the first picture and stops when idle, but its VRAM has to be free already
-                print('[strata] images: on a layer split the expert cache cannot make room for the image encoder (the '
-                      'engine turns --vram-elastic off); keep its VRAM free with "--vram-reserve-mib" on the '
+            # #7508: a layer split's cache makes the encoder's room only when it is segmented ("vram_elastic", the engine's
+            # --vram-elastic: every card's cache resizes). Without it the encoder starts with the first picture and stops when
+            # idle, but its VRAM has to be free already
+            if (vcfg.get("elastic") is True and layer_split_of(cfg) and cfg.get("vram_elastic") is not True
+                    and "--vram-elastic" not in (cfg.get("args") or [])):
+                print('[strata] images: on a layer split the expert cache cannot make room for the image encoder (its '
+                      '"vram_elastic" is off); keep its VRAM free with "--vram-reserve-mib" on the '
                       "encoder's GPU, or the first picture may not get it", flush=True)
             vision = Vision(vcfg, log=appendlog.open_append(cfg["log"]) if cfg.get("log") else None,
                             env=vision_env(cfg, env), lazy=lazy)

@@ -128,9 +128,9 @@ With `"vram_elastic": true` as well (opt-in) the expert cache gives the room ins
 - **A picture's turn** (the same FIFO turn an encode always takes): if the encoder is not running, the engine's
   `VRAM` command first keeps `"elastic_mib"` free (when it is not set: 2,048 MiB at the default picture limit of 1,024 tokens; from a limit of about 4,700 tokens up, what the reader is estimated to need at that limit, for example 3,674 MiB at 16,384 or with no limit (0)) on top of the reserve - the last `POST /v1/vram`, or 0
   when none was made - and then the encoder starts. If the cache cannot shrink (the resident low-RAM mode, an engine
-  without `--vram-elastic`, a layer split) the encoder starts in the VRAM that is free, if that is 1,536 MiB or more, and the CPU reader reads
-  the picture if it is not; the log says why. On a layer split the server says at start that the encoder's VRAM has to be kept free
-  with `--vram-reserve-mib`. An encoder that fails to start with no CPU reader to take over ends the request with a `503`; the next picture tries again.
+  without `--vram-elastic`, a layer split with no `"vram_elastic"`) the encoder starts in the VRAM that is free, if that is 1,536 MiB or more, and the CPU reader reads
+  the picture if it is not; the log says why. On a layer split with no `"vram_elastic"` the server says at start that the encoder's VRAM has to be kept free
+  with `--vram-reserve-mib` (#7508: with `"vram_elastic"` on, the cache makes the room and the server says nothing). An encoder that fails to start with no CPU reader to take over ends the request with a `503`; the next picture tries again.
 - **Idle** for `"elastic_idle_s"` (default 120) without a picture: a thread stops the encoder between requests and
   sends `VRAM` with that reserve again, so the cache grows back to the size it had (0, not the start's reserve: that
   would leave it a segment or more smaller).
