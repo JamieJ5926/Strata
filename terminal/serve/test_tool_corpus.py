@@ -124,6 +124,13 @@ add("4077-closer-in-the-answer-text-is-kept-mid-line", "Reasoning.\n</think>\n\n
     source="a closing tag inside a sentence of the answer is text (control)")
 add("4077-no-second-closer-is-the-normal-case", "Reasoning.\n</think>\n\n" + qwen("read", path="a.txt"),
     [("read", {"path": "a.txt"})], thinking=True, reasoning="Reasoning.\n", source="control")
+# #4704: a closing tag the answer writes inside its own code fence is answer text; the reasoning ended with no fence open
+add("4704-think-tag-in-an-answer-fence-is-kept", "Let me think.\n</think>\nHere is the format:\n```\nexample\n</think>\nafter the example\n```\ndone",
+    thinking=True, reasoning="Let me think.\n", content="Here is the format:\n```\nexample\n</think>\nafter the example\n```\ndone",
+    source="#4704: a thinking block quoted in the answer's own fenced example")
+add("4704-think-tag-and-call-in-an-answer-fence-is-text", "Plan.\n</think>\n\nLike this:\n\n```\n<think>\nstep one\n</think>\n" + qwen("read", path="EXAMPLE.txt") + "\n```\n\nRun it.",
+    thinking=True, reasoning="Plan.\n", content="Like this:\n\n```\n<think>\nstep one\n</think>\n" + qwen("read", path="EXAMPLE.txt") + "\n```\n\nRun it.",
+    source="#4704: the fenced example holds a call and a thinking block, so the call is text")
 
 # ---- the Qwen3.8-Flash-Next form and its slips ------------------------------------------------------------------
 add("qwen-one-call", "I will read it.\n\n" + qwen("read", path="a.txt"), [("read", {"path": "a.txt"})],
