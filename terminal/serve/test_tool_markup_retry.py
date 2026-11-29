@@ -268,6 +268,34 @@ class ServerRetry(unittest.TestCase):
         self.assertEqual(b["strata_unread_tool_markup"], {"reason": "unreadable", "chars": len(dead)})
         self.assertEqual(self.metric("strata:tool_markup_retries_total"), 0)
 
+    def test_a_second_empty_envelope_is_not_visible_text(self):
+        """#5282: the reply's end written again is the same empty envelope (the model's reply, twice).  It is not sent as
+        the answer's text and no call comes out; the reply still stops, and the marker says the call was not read."""
+        empty = "<tool_call>\n</tool_call>"
+        self.start(["</think>\n\nSearch for the movies.\n" + empty, empty])
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                self.engine.prompts.clear()
+                b = self.chat(stream=stream)
+                self.assertEqual(len(self.engine.prompts), 2)
+                if stream:
+                    chunks = [json.loads(x[6:]) for x in b.splitlines() if x.startswith("data: {")]
+                    text = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks if c["choices"])
+                    calls = sum(len(c["choices"][0]["delta"].get("tool_calls") or []) for c in chunks if c["choices"])
+                    finish = [c["choices"][0]["finish_reason"] for c in chunks if c["choices"]][-1]
+                    marks = [c["strata_unread_tool_markup"] for c in chunks if "strata_unread_tool_markup" in c]
+                    mark = marks[0] if marks else None
+                else:
+                    text = b["choices"][0]["message"].get("content") or ""
+                    calls = len(b["choices"][0]["message"].get("tool_calls") or [])
+                    finish = b["choices"][0]["finish_reason"]
+                    mark = b.get("strata_unread_tool_markup")
+                self.assertNotIn("<tool_call>", text)
+                self.assertNotIn("</tool_call>", text)
+                self.assertEqual(calls, 0)
+                self.assertEqual(finish, "stop")
+                self.assertEqual(mark["reason"], "unreadable")
+
     def test_no_room_left_no_retry(self):
         """The note is prompt: with too few output tokens left after it, the reply goes out as written."""
         dead = "<tool_call>\n<=>\n</function>\n</tool_call>"
