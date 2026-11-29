@@ -896,7 +896,7 @@ class Assembler:
                 out += self._release(text, "incomplete")   # cut short: the check takes only finish stop, so ended as plain text is
             else:
                 out += self._release(validate(text, done.get("finish")))
-        if self.compaction and not length:           # #6459: the summary, as the `compaction` item Codex reads; a cut-off one is no summary
+        if self.compaction and not length and not self.called:   # #6459: the summary, as the `compaction` item Codex reads; a cut-off one, or a turn that called a tool, is no summary
             summary = "".join(p.get("text", "") for it in self.response["output"] if it.get("type") == "message"
                               for p in it.get("content", [])).strip()
             if summary:

@@ -235,6 +235,18 @@ class Issue6459CodexCompactionTriggerTests(unittest.TestCase):
             responses.input_messages(req)
         self.assertEqual(cm.exception.code, "invalid_encrypted_content")
 
+    def test_a_turn_that_calls_a_tool_is_no_compaction_item(self):
+        req = {"instructions": "You are Codex.", "input": [
+            {"type": "message", "role": "user", "content": "Read the files."},
+            {"type": "compaction_trigger"}]}
+        asm = responses.Assembler(req, "scripted", 10, {}, False)
+        events = asm.start()
+        events += asm.feed(F.Event("content", text="Let me look first."))
+        events += asm.feed(F.Event("tool_call", call=F.ToolCall(name="read", arguments={"path": "a.txt"})))
+        events += asm.finish({"finish": "stop", "completion_tokens": 5, "prompt_tokens": 10})
+        output = responses.collect(events)["output"]
+        self.assertEqual([it for it in output if it["type"] == "compaction"], [])
+
     def test_a_summary_cut_short_is_not_a_compaction_item(self):
         req = {"instructions": "You are Codex.", "input": [
             {"type": "message", "role": "user", "content": "Read the files."},
