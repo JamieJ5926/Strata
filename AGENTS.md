@@ -84,6 +84,9 @@ follow it whether a person or an agent writes the text. The short version:
 
 - Start every issue and pull request title with its area: `[Engine]`, `[GUI]`, `[TUI]`, `[Benchmark]`, `[Docs]` or
   `[Other]`, for example `[Engine] fix …`. A check on GitHub fails a pull request whose title has no area.
+- Changes under `terminal/` (the `strata` command) use `[TUI]`.
+- An issue whose title has no area gets the `needs-format` label and one note. If the label stays for 5 days, the daily sweep closes the issue. After you fix the title, comment `/reopen`.
+- An issue written without the issue form must still name the Strata version or commit, the graphics card with its VRAM, your RAM and your operating system. Issues labelled `enhancement` or `question` skip that check.
 - Search the open and closed issues and pull requests first, and add to a thread that already covers your point.
 - Agree the scope in an issue before a large feature, a refactor or a change to a default.
 - One problem per pull request. Lead with the problem and the result, then the approach, then the validation
