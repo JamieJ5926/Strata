@@ -34,7 +34,7 @@ const bundle = await build({
     b.onResolve({ filter: /^\.\.?\/.*/ }, args => Object.hasOwn(stubs, args.path) ? { path: args.path, namespace: 'stub' } : undefined);
     b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'tsx' }));
     // The Subagents popover is open on first render here: the open flag is the only edit to the component under test.
-    b.onLoad({ filter: /components\/ChatToolbar\.tsx$/ }, async args => {
+    b.onLoad({ filter: /components[\\/]ChatToolbar\.tsx$/ }, async args => {
       const text = readFileSync(args.path, 'utf8');
       if (text.split(OPEN).length !== 2) throw new Error('ChatToolbar no longer opens its Subagents state with the expected line');
       return { contents: text.replace(OPEN, OPEN.replace('useState(false)', 'useState(true)')), loader: 'tsx' };
