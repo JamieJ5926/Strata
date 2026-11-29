@@ -194,6 +194,39 @@ class Issue6459CodexCompactionTriggerTests(unittest.TestCase):
         msgs = responses.input_messages(req)
         self.assertEqual(msgs[-1], {"role": "user", "content": "Summarize progress."})
 
+    def test_bare_trigger_asks_the_model_for_a_summary(self):
+        # #6459: a bare trigger is a request for the summary, so the last user turn is a prompt, not the conversation.
+        req = {"input": [{"type": "message", "role": "user", "content": "Read the files."},
+                         {"type": "compaction_trigger"}]}
+        msgs = responses.input_messages(req)
+        self.assertEqual(msgs[-1]["role"], "user")
+        self.assertNotEqual(msgs[-1]["content"], "Read the files.")
+        self.assertTrue(msgs[-1]["content"].strip())
+
+    def _compaction_output(self):
+        req = {"instructions": "You are Codex.", "input": [
+            {"type": "message", "role": "user", "content": "Read the files."},
+            {"type": "message", "role": "assistant", "content": "a.txt holds alpha."},
+            {"type": "compaction_trigger"}]}
+        asm = responses.Assembler(req, "scripted", 10, {}, False)
+        events = asm.start()
+        events += asm.feed(F.Event("content", text="Summary: a.txt holds alpha."))
+        events += asm.finish({"finish": "stop", "completion_tokens": 5, "prompt_tokens": 10})
+        return responses.collect(events)["output"]
+
+    def test_compaction_request_answers_with_a_compaction_item(self):
+        # Codex's remote compaction (v2) waits for an output item of type `compaction`.
+        compaction = [it for it in self._compaction_output() if it["type"] == "compaction"]
+        self.assertEqual(len(compaction), 1)
+        self.assertTrue(compaction[0]["encrypted_content"])
+
+    def test_compaction_item_comes_back_as_the_summary(self):
+        # The item Codex sends back on its next turn carries the summary the model wrote.
+        item = [it for it in self._compaction_output() if it["type"] == "compaction"][0]
+        req = {"input": [{"type": "message", "role": "user", "content": "Read the files."}, item]}
+        msgs = responses.input_messages(req)
+        self.assertIn("Summary: a.txt holds alpha.", msgs[-1]["content"])
+
 
 class Issue6463ParkedConversationProtectionTests(unittest.TestCase):
     """#6463: Protect large parked conversations from eviction by tiny side requests."""
