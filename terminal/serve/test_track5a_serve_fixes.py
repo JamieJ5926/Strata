@@ -182,7 +182,7 @@ class Issue6459CodexCompactionTriggerTests(unittest.TestCase):
             ],
         }
         msgs = responses.input_messages(req)
-        self.assertEqual([m["role"] for m in msgs], ["system", "user"])
+        self.assertEqual([m["role"] for m in msgs], ["system", "user", "user"])   # #6459: the bare trigger asks for a summary
 
     def test_compaction_trigger_with_prompt_keeps_prompt(self):
         req = {
