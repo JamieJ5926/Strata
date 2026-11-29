@@ -9186,6 +9186,29 @@ VISION_ON_DEMAND_AMD_BY_DEFAULT = False
 VISION_NO_RESERVE_BY_DEFAULT = True
 
 
+def split_cache_elastic(cfg: dict) -> bool:
+    """#7508: does the engine keep --vram-elastic on for this config's layer split? The config's "vram_elastic" or the flag in
+    its args asks for it; the engine's own off-switches (the --vram-elastic block of engine/src/program/generate.cpp, and
+    engine/sycl/src/program/generate.cpp for SYCL) turn it off on HIP and SYCL, beside a helper expert cache (--expert-cache-
+    device1..3 that is auto or a card), and for a segment under 64 MiB (--vram-segment-mib in args, else the config's
+    "vram_segment_mib" when engine_args passes it)."""
+    args = [str(a) for a in (cfg.get("args") or [])]
+    if not (cfg.get("vram_elastic") is True or "--vram-elastic" in args) or cfg.get("backend") in ("hip", "sycl"):
+        return False
+    for i, a in enumerate(args[:-1]):
+        value = args[i + 1]
+        if re.fullmatch(r"--expert-cache-device[123]", a) and (value == "auto" or (value.isdigit() and int(value) > 0)):
+            return False
+    seg = 512
+    if "--vram-segment-mib" in args and args.index("--vram-segment-mib") + 1 < len(args):
+        value = args[args.index("--vram-segment-mib") + 1]
+        seg = int(value) if value.isdigit() else seg
+    elif cfg.get("vram_elastic") is True and "--vram-elastic" not in args:      # engine_args passes the config's size then
+        size = cfg.get("vram_segment_mib")
+        seg = size if isinstance(size, int) and not isinstance(size, bool) and size > 0 else seg
+    return seg >= 64
+
+
 def vision_on_demand_by_default(cfg: dict) -> bool:
     """True when this config's GPU reader should start on demand without the config saying so: a GPU reader (vision.gpu) of the NVIDIA
     kind (or AMD's, with its CPU reader) on one GPU, no batch slots, no --kv-grow, no helper caches, and nothing in the vision section that says otherwise.  Not Intel or a Mac (not measured there), not a reader pinned to another card (vision.cuda_device)."""
@@ -9676,12 +9699,7 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
             # #7508: a layer split's cache makes the encoder's room only when it is segmented ("vram_elastic", the engine's
             # --vram-elastic: every card's cache resizes). Without it the encoder starts with the first picture and stops when
             # idle, but its VRAM has to be free already
-            seg = cfg.get("vram_segment_mib")
-            # the engine's own off-switches (generate.cpp, the --vram-elastic block): HIP, and a segment below 64 MiB
-            cache_elastic = ((cfg.get("vram_elastic") is True or "--vram-elastic" in (cfg.get("args") or []))
-                             and cfg.get("backend") != "hip"
-                             and not (isinstance(seg, int) and not isinstance(seg, bool) and 0 < seg < 64))
-            if vcfg.get("elastic") is True and layer_split_of(cfg) and not cache_elastic:
+            if vcfg.get("elastic") is True and layer_split_of(cfg) and not split_cache_elastic(cfg):
                 print('[strata] images: on a layer split the expert cache cannot make room for the image encoder (its '
                       '"vram_elastic" is off); keep its VRAM free with "--vram-reserve-mib" on the '
                       "encoder's GPU, or the first picture may not get it", flush=True)

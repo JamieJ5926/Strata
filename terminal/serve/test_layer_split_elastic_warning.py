@@ -65,9 +65,16 @@ class LayerSplitElasticWarning(unittest.TestCase):
         text = self.start_lines(self.cfg(args=["--max-context", "8192", "--vram-elastic"]))
         self.assertNotIn(WARNING, text)
 
-    def test_the_engine_turns_the_flag_off_on_hip_and_small_segments_so_it_warns(self):
-        self.assertIn(WARNING, self.start_lines(self.cfg(vram_elastic=True, backend="hip")))
-        self.assertIn(WARNING, self.start_lines(self.cfg(vram_elastic=True, vram_segment_mib=32)))
+    def test_the_engine_turns_the_flag_off_so_it_warns(self):
+        for over in ({"backend": "hip"}, {"backend": "sycl"}, {"vram_segment_mib": 32},
+                     {"args": ["--vram-elastic", "--vram-segment-mib", "32"]},
+                     {"args": ["--vram-elastic", "--expert-cache-device2", "auto"]}):
+            with self.subTest(over=over):
+                self.assertIn(WARNING, self.start_lines(self.cfg(vram_elastic=True, **over)))
+
+    def test_the_flag_in_args_with_the_config_size_keeps_the_engine_default(self):
+        text = self.start_lines(self.cfg(args=["--max-context", "8192", "--vram-elastic"], vram_segment_mib=32))
+        self.assertNotIn(WARNING, text)
 
 
 if __name__ == "__main__":
