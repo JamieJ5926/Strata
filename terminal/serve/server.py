@@ -144,6 +144,7 @@ from serve.server_parts.core import (  # noqa: F401  (moved unchanged, file spli
     carry_leg,
     closest_declared,
     dead_markup_tail,
+    empty_envelopes_end,
     markup_names,
     prefill_leg_stats,
     prompt_tokens_seen,
@@ -6158,7 +6159,7 @@ class Service:
         # family keeps sending the text as it is)
         hold = ToolMarkupHold(bool(self.tool_markup_retry and declared and self.family is None
                                    and self.parser_cls is OutputParser))
-        parser_done, markup_retried = False, None
+        parser_done, markup_retried, dropped_end = False, None, ""
 
         def cut(evs):
             """The events with the answer's text cut at a stop string (OpenAI stop, Anthropic stop_sequences), then
@@ -6553,7 +6554,7 @@ class Service:
                             # tokens, a tag held back) or the reasoning count is short: on from the live session
                             prompt = prompt + seg
                             continue
-                        if (hold.armed and not hold.calls and finish == "stop" and not (wrap or opens)
+                        if (hold.armed and not hold.calls and finish == "stop" and not (wrap or opens) and markup_retried is None
                                 and not cancel.is_set() and not repeated and not looped and parser.state != "reasoning"
                                 and (stops is None or (stops.hit is None and not stops.held))):
                             # (a): the model stopped (a request with tools).  Read the rest of its output here, as the
@@ -6573,7 +6574,7 @@ class Service:
                                                         + (forced_text or ""), parse_special=True)
                                 if max_new - n - len(extra) >= TOOL_RETRY_MIN_ROOM:
                                     dropped = hold.drop()
-                                    hold.armed = False          # one retry: its own reply goes out as it is written
+                                    hold.armed = False          # the forced opener below is read as it always was
                                     markup_retried = {"reason": kind, "chars": len(dropped), "names": names[:3]}
                                     with self.status_lock:
                                         t = self.totals
@@ -6594,6 +6595,7 @@ class Service:
                                     if forced_text:     # a forced call (tool_choice): its opening again, read as
                                         for ev in cut(parser.feed(forced_text)):     # if the model had written it
                                             yield "event", ev
+                                    hold.armed = True           # one retry only: its reply's end is held again (#5282)
                                     finish = "length"
                                     continue
                             break
@@ -6779,6 +6781,8 @@ class Service:
             for ev in cut(parser.finish(finish)):
                 answered = answered or ev.kind in ("content", "tool_start", "tool_call") and bool((ev.text or "").strip() or ev.kind != "content")
                 yield "event", ev
+        if markup_retried is not None and not hold.calls and hold.held and empty_envelopes_end(hold.text):
+            dropped_end = hold.drop()               # #5282: the reply's end written again is empty envelopes: not sent
         for ev in hold.release():                   # no retry (or its reply): the held text goes out as it is
             answered = answered or ev.kind in ("content", "tool_start", "tool_call") and bool((ev.text or "").strip() or ev.kind != "content")
             yield "event", ev
@@ -6848,7 +6852,7 @@ class Service:
         if declared:
             # strata_unread_tool_markup (GUI-C-1116 reads it): the reply the client got ends in tool-call markup that is
             # no call and is not one of strata_rejected_tool_calls' (a declared name's block that does not read, a cut one)
-            text = hold.reply_text()
+            text = hold.reply_text() + dropped_end
             tail_markup = dead_markup_tail(text)
             if tail_markup is not None:
                 said = {e["name"] for e in rejected}

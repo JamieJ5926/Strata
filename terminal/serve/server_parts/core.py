@@ -254,6 +254,13 @@ def dead_markup_tail(text: str) -> tuple[int, str] | None:
     return start, reason
 
 
+def empty_envelopes_end(text: str) -> bool:
+    """#5282: the text ends in tool-call markup and that markup is only empty envelopes (an opener, then its closer,
+    nothing between): a reply with no call in it and no words in it."""
+    tail = dead_markup_tail(text)
+    return tail is not None and re.fullmatch(r"(?:<tool_call>\s*</tool_call>\s*)+", text[tail[0]:]) is not None
+
+
 def markup_names(text: str) -> list[str]:
     """The names written in the `<function=NAME>` openers of a piece of text."""
     return [m.group(1).strip() for m in re.finditer(r"<function=([^<>\n]+?)>", text)]
