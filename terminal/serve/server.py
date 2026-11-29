@@ -9676,8 +9676,12 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
             # #7508: a layer split's cache makes the encoder's room only when it is segmented ("vram_elastic", the engine's
             # --vram-elastic: every card's cache resizes). Without it the encoder starts with the first picture and stops when
             # idle, but its VRAM has to be free already
-            if (vcfg.get("elastic") is True and layer_split_of(cfg) and cfg.get("vram_elastic") is not True
-                    and "--vram-elastic" not in (cfg.get("args") or [])):
+            seg = cfg.get("vram_segment_mib")
+            # the engine's own off-switches (generate.cpp, the --vram-elastic block): HIP, and a segment below 64 MiB
+            cache_elastic = ((cfg.get("vram_elastic") is True or "--vram-elastic" in (cfg.get("args") or []))
+                             and cfg.get("backend") != "hip"
+                             and not (isinstance(seg, int) and not isinstance(seg, bool) and 0 < seg < 64))
+            if vcfg.get("elastic") is True and layer_split_of(cfg) and not cache_elastic:
                 print('[strata] images: on a layer split the expert cache cannot make room for the image encoder (its '
                       '"vram_elastic" is off); keep its VRAM free with "--vram-reserve-mib" on the '
                       "encoder's GPU, or the first picture may not get it", flush=True)

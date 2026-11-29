@@ -1,6 +1,7 @@
-"""#7508: the start warning "on a layer split the expert cache cannot make room for the image encoder (the engine turns
---vram-elastic off)" is printed only when the cache really cannot make room: a layer split with the image encoder elastic
-and no --vram-elastic in the config. With "vram_elastic" on, the engine resizes every card's cache, so the warning is false."""
+"""#7508: the start warning "on a layer split the expert cache cannot make room for the image encoder" is printed only when
+the cache really cannot make room: a layer split with the image encoder elastic and no --vram-elastic in the config. With
+"vram_elastic" on, the engine resizes every card's cache, so the warning is false; on HIP and with a segment under 64 MiB the
+engine turns the flag off, so the warning stays."""
 import contextlib
 import io
 import json
@@ -63,6 +64,10 @@ class LayerSplitElasticWarning(unittest.TestCase):
     def test_a_layer_split_with_the_flag_in_args_has_no_warning(self):
         text = self.start_lines(self.cfg(args=["--max-context", "8192", "--vram-elastic"]))
         self.assertNotIn(WARNING, text)
+
+    def test_the_engine_turns_the_flag_off_on_hip_and_small_segments_so_it_warns(self):
+        self.assertIn(WARNING, self.start_lines(self.cfg(vram_elastic=True, backend="hip")))
+        self.assertIn(WARNING, self.start_lines(self.cfg(vram_elastic=True, vram_segment_mib=32)))
 
 
 if __name__ == "__main__":
