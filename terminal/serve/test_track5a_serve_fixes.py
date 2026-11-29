@@ -201,7 +201,7 @@ class Issue6459CodexCompactionTriggerTests(unittest.TestCase):
         msgs = responses.input_messages(req)
         self.assertEqual(msgs[-1]["role"], "user")
         self.assertNotEqual(msgs[-1]["content"], "Read the files.")
-        self.assertTrue(msgs[-1]["content"].strip())
+        self.assertIn(responses.COMPACTION_PROMPT, msgs[-1]["content"])
 
     def _compaction_output(self):
         req = {"instructions": "You are Codex.", "input": [
@@ -218,14 +218,33 @@ class Issue6459CodexCompactionTriggerTests(unittest.TestCase):
         # Codex's remote compaction (v2) waits for an output item of type `compaction`.
         compaction = [it for it in self._compaction_output() if it["type"] == "compaction"]
         self.assertEqual(len(compaction), 1)
-        self.assertTrue(compaction[0]["encrypted_content"])
+        self.assertTrue(compaction[0]["encrypted_content"].startswith(responses.COMPACTION_PREFIX))
 
     def test_compaction_item_comes_back_as_the_summary(self):
         # The item Codex sends back on its next turn carries the summary the model wrote.
         item = [it for it in self._compaction_output() if it["type"] == "compaction"][0]
         req = {"input": [{"type": "message", "role": "user", "content": "Read the files."}, item]}
         msgs = responses.input_messages(req)
+        self.assertIn(responses.COMPACTION_SUMMARY_PREFIX, msgs[-1]["content"])
         self.assertIn("Summary: a.txt holds alpha.", msgs[-1]["content"])
+
+    def test_a_damaged_compaction_item_of_ours_is_refused(self):
+        item = {"type": "compaction", "encrypted_content": responses.COMPACTION_PREFIX + "!!!"}
+        req = {"input": [{"type": "message", "role": "user", "content": "Read the files."}, item]}
+        with self.assertRaises(responses.ResponsesError) as cm:
+            responses.input_messages(req)
+        self.assertEqual(cm.exception.code, "invalid_encrypted_content")
+
+    def test_a_summary_cut_short_is_not_a_compaction_item(self):
+        req = {"instructions": "You are Codex.", "input": [
+            {"type": "message", "role": "user", "content": "Read the files."},
+            {"type": "compaction_trigger"}]}
+        asm = responses.Assembler(req, "scripted", 10, {}, False)
+        events = asm.start()
+        events += asm.feed(F.Event("content", text="Summary: a.txt"))
+        events += asm.finish({"finish": "length", "completion_tokens": 5, "prompt_tokens": 10})
+        output = responses.collect(events)["output"]
+        self.assertEqual([it for it in output if it["type"] == "compaction"], [])
 
 
 class Issue6463ParkedConversationProtectionTests(unittest.TestCase):

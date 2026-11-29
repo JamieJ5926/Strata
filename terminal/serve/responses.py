@@ -162,16 +162,20 @@ def is_compaction_request(req: dict) -> bool:
     return isinstance(items, list) and any(isinstance(i, dict) and i.get("type") == "compaction_trigger" for i in items)
 
 
-def _compaction_summary(item) -> str:
-    """One `compaction` input item -> its summary. Another server's opaque item, or one that does not open, is "" (skipped)."""
+def _compaction_summary(item, param) -> str:
+    """One `compaction` input item -> its summary. Another server's opaque item is "" (skipped); one of ours that does
+    not open is refused, as a damaged reasoning item is."""
     enc = item.get("encrypted_content")
     if not isinstance(enc, str) or not enc.startswith(COMPACTION_PREFIX):
         return ""
     try:
         summary = json.loads(base64.b64decode(enc[len(COMPACTION_PREFIX):], validate=True).decode("utf-8"))["summary"]
+        if not isinstance(summary, str):
+            raise TypeError("summary is not text")
     except (ValueError, KeyError, TypeError, UnicodeError):
-        return ""
-    return summary if isinstance(summary, str) else ""
+        raise ResponsesError("this compaction item's encrypted_content is damaged", param + ".encrypted_content",
+                             "invalid_encrypted_content") from None
+    return summary
 
 
 def _agent_payload(enc) -> str:
@@ -337,7 +341,7 @@ def input_messages(req: dict) -> list[dict]:
                                  else COMPACTION_PROMPT})
             continue
         elif kind == "compaction":
-            summary = _compaction_summary(item)      # #6459: an earlier compaction's summary, sent back as input
+            summary = _compaction_summary(item, param)   # #6459: an earlier compaction's summary, sent back as input
             if summary:
                 open_turn = None
                 thinking.clear()
@@ -892,7 +896,7 @@ class Assembler:
                 out += self._release(text, "incomplete")   # cut short: the check takes only finish stop, so ended as plain text is
             else:
                 out += self._release(validate(text, done.get("finish")))
-        if self.compaction:                          # #6459: the summary, as the `compaction` item Codex reads
+        if self.compaction and not length:           # #6459: the summary, as the `compaction` item Codex reads; a cut-off one is no summary
             summary = "".join(p.get("text", "") for it in self.response["output"] if it.get("type") == "message"
                               for p in it.get("content", [])).strip()
             if summary:
